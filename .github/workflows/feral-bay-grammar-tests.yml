@@ -1,0 +1,64 @@
+name: Test Brazilian Portuguese grammar audit
+on:
+  push:
+    branches: [feral-bay-ptbr-tools]
+    paths: ['.github/workflows/feral-bay-grammar-tests.yml', 'scripts/feral_bay_grammar_qa.py']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: python -m pip install Babel
+      - name: Download LanguageTool
+        run: |
+          curl -fL --retry 2 https://languagetool.org/download/LanguageTool-6.6.zip -o lt.zip
+          unzip -q lt.zip
+      - name: Check with the real local grammar engine
+        run: |
+          set -euo pipefail
+          java -Xmx2g -jar LanguageTool-6.6/languagetool-server.jar --port 8081 > lt.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; tail -20 lt.log' EXIT
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8081/v2/languages > /dev/null; then break; fi
+            sleep 2
+          done
+          PYTHONPATH=scripts python - <<'PY'
+          import io, tempfile, zipfile
+          from pathlib import Path
+          from babel.messages.catalog import Catalog
+          from babel.messages.pofile import write_po
+          from feral_bay_grammar_qa import audit, check
+          endpoint='http://127.0.0.1:8081/v2/check'
+          catalog=Catalog(locale='pt_BR')
+          catalog.add('test1','Eu escrevi uma palvra errada.')
+          catalog.add('test1','Eu escrevi uma palvra errada.', context='dialogue')
+          catalog.add('test2','Bom dia!')
+          catalog.add('asset','res://image.png')
+          b=io.BytesIO();write_po(b,catalog)
+          with tempfile.TemporaryDirectory() as td:
+              p=Path(td)/'fixture.zip'
+              with zipfile.ZipFile(p,'w') as z:z.writestr('pt_BR.po',b.getvalue())
+              result=audit(p,endpoint)
+              assert result['unique_texts_checked']==2, result
+              assert any(len(x['keys'])==2 for x in result['findings']), result
+              assert result['findings'], result
+              print('PASS: real LanguageTool pt-BR, context deduplication, asset exclusion, grammar report')
+          try:
+              check('sample','https://api.languagetool.org/v2/check')
+          except ValueError:
+              print('PASS: public endpoint rejected')
+          else:
+              raise AssertionError('External endpoint accepted')
+          PY

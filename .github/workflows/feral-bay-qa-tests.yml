@@ -1,0 +1,60 @@
+name: Test Feral Bay PT-BR QA utility
+on:
+  push:
+    branches: [feral-bay-ptbr-tools]
+    paths: ['.github/workflows/feral-bay-qa-tests.yml', 'scripts/feral_bay_ptbr_qa.py']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install Babel
+      - name: Test synthetic PCK and translation corrections
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import struct, tempfile, pathlib, zipfile, io, subprocess, sys, json
+          from babel.messages.catalog import Catalog
+          from babel.messages.pofile import write_po, read_po
+          from feral_bay_ptbr_qa import *
+          header = struct.pack('<4s5I2Q', b'GDPC',3,4,6,2,2,112,112)+bytes(72)
+          catalog=Catalog(locale='pt_BR')
+          catalog.add('choice1','Sim.',context='dialogue')
+          catalog.add('choice1','Sim.')
+          catalog.add('Skip Mode Settings','Configurações do modo de pular')
+          catalog.add('hello','Olá {player}',context='dialogue')
+          catalog.add('hello','Olá {player}')
+          buf=io.BytesIO();write_po(buf,catalog)
+          po=buf.getvalue()
+          entries={PO:(po,0),'assets/remember/test.json':(b'{"lines":[{"text":"Diga queijo!","speaker":"NPC"}]}',0),'project.binary':(b'unchanged',0)}
+          pack=build_pack(header,entries)
+          assert parse_pack(pack)==entries
+          assert fix('Sim.','[Lie] Yes.')=='[Mentira] Sim.'
+          assert fix('Uma idéia.')=='Uma ideia.'
+          assert fix('Diga queijo!')=='Diga xis!'
+          with tempfile.TemporaryDirectory() as td:
+              p=pathlib.Path(td)
+              with zipfile.ZipFile(p/'game.zip','w') as z:
+                  z.writestr(PACK,pack);z.writestr('pt_BR.po',po);z.writestr('runtime.exe',b'unchanged exe')
+              with zipfile.ZipFile(p/'catalog.zip','w') as z:
+                  z.writestr('dialogue_source.csv','key,source\nchoice1,[Lie] Yes.\nhello,Hello {player}\n')
+              subprocess.run([sys.executable,'scripts/feral_bay_ptbr_qa.py',str(p/'game.zip'),str(p/'catalog.zip'),'--output',str(p/'fixed.zip')],check=True)
+              with zipfile.ZipFile(p/'fixed.zip') as z:
+                  assert z.testzip() is None
+                  assert z.read('runtime.exe')==b'unchanged exe'
+                  e=parse_pack(z.read(PACK))
+                  assert e['project.binary']==entries['project.binary']
+                  assert e[PO][0]==z.read('pt_BR.po')
+                  c=read_po(io.BytesIO(z.read('pt_BR.po')))
+                  assert c.get('choice1','dialogue').string=='[Mentira] Sim.'
+                  assert c.get('choice1').string=='[Mentira] Sim.'
+                  assert c.get('hello','dialogue').string=='Olá {player}'
+                  assert c.get('Skip Mode Settings').string=='Opções de avanço rápido'
+                  assert json.loads(e['assets/remember/test.json'][0])['lines'][0]['text']=='Diga xis!'
+              print('PASS: PCK roundtrip, PO contexts, protected variable, JSON text, unchanged engine and ZIP integrity.')
+          PY

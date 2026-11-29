@@ -1,0 +1,26 @@
+name: Feral Bay localization QA tools
+on:
+  push:
+    branches: [feral-bay-ptbr-tools]
+    paths: ['.github/workflows/feral-bay-qa.yml']
+permissions:
+  contents: read
+jobs:
+  tools:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Fetch offline QA tools
+        run: |
+          mkdir -p dist
+          curl -fL --retry 2 https://languagetool.org/download/LanguageTool-6.6.zip -o dist/LanguageTool.zip
+          curl -fL --retry 2 https://raw.githubusercontent.com/LibreOffice/dictionaries/master/pt_BR/pt_BR.dic -o dist/pt_BR.dic
+          curl -fL --retry 2 https://raw.githubusercontent.com/LibreOffice/dictionaries/master/pt_BR/pt_BR.aff -o dist/pt_BR.aff
+          curl -fL --retry 2 https://github.com/godotengine/godot-builds/releases/download/4.6.2-stable/Godot_v4.6.2-stable_linux.x86_64.zip -o dist/godot.zip
+          unzip -tq dist/godot.zip
+          unzip -tq dist/LanguageTool.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: feral-bay-qa-tools
+          path: dist/
+          retention-days: 1

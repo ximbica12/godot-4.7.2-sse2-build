@@ -1,0 +1,27 @@
+name: Download offline translation dependencies
+on:
+  push:
+    branches: [feral-bay-ptbr-tools]
+    paths: ['.github/workflows/feral-bay-translation-deps.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dependencies:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Download translation model and Python wheels
+        run: |
+          mkdir -p dist/wheels
+          curl --fail --location --retry 3 https://data.argosopentech.com/argospm/v1/translate-en_pt-1_9.argosmodel -o dist/en_pt.argosmodel
+          python -m pip download --only-binary=:all: --dest dist/wheels ctranslate2 sentencepiece numpy
+          unzip -tq dist/en_pt.argosmodel
+      - uses: actions/upload-artifact@v4
+        with:
+          name: offline-translation-dependencies
+          path: dist/
+          retention-days: 1

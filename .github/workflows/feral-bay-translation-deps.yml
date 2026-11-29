@@ -1,4 +1,4 @@
-name: Download offline translation dependencies
+name: Download Brazilian Portuguese translation model
 on:
   push:
     branches: [feral-bay-ptbr-tools]
@@ -11,17 +11,17 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-      - name: Download translation model and Python wheels
+      - name: Download preconverted OPUS-MT model
         run: |
-          mkdir -p dist/wheels
-          curl --fail --location --retry 3 https://data.argosopentech.com/argospm/v1/translate-en_pt-1_9.argosmodel -o dist/en_pt.argosmodel
-          python -m pip download --only-binary=:all: --dest dist/wheels ctranslate2 sentencepiece numpy
-          unzip -tq dist/en_pt.argosmodel
+          set -euo pipefail
+          mkdir -p model
+          base=https://huggingface.co/manancode/opus-mt-en-ROMANCE-ctranslate2-android/resolve/c2fd973
+          for file in config.json model.bin shared_vocabulary.json source.spm target.spm tokenizer_config.json vocab.json README.md; do
+            curl --fail --location --retry 3 "$base/$file" -o "model/$file"
+          done
+          test "$(stat -c %s model/model.bin)" -gt 10000000
       - uses: actions/upload-artifact@v4
         with:
-          name: offline-translation-dependencies
-          path: dist/
+          name: ptbr-translation-model
+          path: model/
           retention-days: 1
